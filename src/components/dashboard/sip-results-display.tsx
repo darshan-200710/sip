@@ -73,10 +73,6 @@ const SipResultsDisplay: FC<SipResultsDisplayProps> = ({ results }) => {
         <CardFooter className="flex-col items-start gap-2 text-xs text-muted-foreground">
              <div className="flex items-center gap-2">
                 <Info className="h-3 w-3" />
-                <span>Based on an expected annual return of {annualReturnRate}%.</span>
-            </div>
-             <div className="flex items-center gap-2">
-                <Info className="h-3 w-3" />
                 <span>This is an educational tool. Not investment advice. Returns are illustrative and not guaranteed.</span>
             </div>
         </CardFooter>

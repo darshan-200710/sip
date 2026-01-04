@@ -49,7 +49,6 @@ export default function RegisterPage() {
       const userProfile = {
         id: user.uid,
         email: user.email,
-        riskProfile: 'Medium',
         monthlyIncome: 0,
         monthlyExpenses: 0,
       };

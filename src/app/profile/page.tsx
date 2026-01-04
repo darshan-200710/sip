@@ -12,20 +12,16 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useToast } from '@/hooks/use-toast';
 import { Loader2 } from 'lucide-react';
 import Header from '@/components/layout/header';
 import { setDocumentNonBlocking } from '@/firebase/non-blocking-updates';
-import { riskProfiles } from '@/lib/finance';
-import type { RiskProfile as RiskProfileType } from '@/lib/finance';
 
 
 const profileSchema = z.object({
   email: z.string().email(),
   monthlyIncome: z.coerce.number().min(0, "Income cannot be negative."),
   monthlyExpenses: z.coerce.number().min(0, "Expenses cannot be negative."),
-  riskProfile: z.enum(["Low", "Medium", "High"]),
 }).refine(data => data.monthlyIncome >= data.monthlyExpenses, {
   message: "Income must be greater than or equal to expenses.",
   path: ["monthlyExpenses"],
@@ -54,7 +50,6 @@ export default function ProfilePage() {
       email: '',
       monthlyIncome: 0,
       monthlyExpenses: 0,
-      riskProfile: 'Medium',
     }
   });
 
@@ -74,7 +69,10 @@ export default function ProfilePage() {
     if (!userDocRef) return;
     setIsSaving(true);
     
-    setDocumentNonBlocking(userDocRef, values, { merge: true });
+    // We are not storing riskProfile anymore in the user document
+    const { ...profileData } = values;
+    
+    setDocumentNonBlocking(userDocRef, profileData, { merge: true });
 
     // This is a non-blocking update, so we can give immediate feedback
     toast({
@@ -151,38 +149,7 @@ export default function ProfilePage() {
                       )}
                     />
                 </div>
-                 <FormField
-                    control={form.control}
-                    name="riskProfile"
-                    render={({ field }) => (
-                      <FormItem className="space-y-3">
-                        <FormLabel>Risk Profile</FormLabel>
-                        <FormControl>
-                          <RadioGroup
-                            onValueChange={field.onChange}
-                            defaultValue={field.value}
-                            className="grid grid-cols-1 gap-4 sm:grid-cols-3"
-                          >
-                            {Object.keys(riskProfiles).map((key) => (
-                              <FormItem key={key}>
-                                <FormControl>
-                                  <RadioGroupItem value={key} id={key} className="sr-only peer" />
-                                </FormControl>
-                                <FormLabel
-                                  htmlFor={key}
-                                  className="flex flex-col items-center justify-between rounded-md border-2 border-muted bg-popover p-4 hover:bg-accent hover:text-accent-foreground peer-data-[state=checked]:border-primary [&:has([data-state=checked])]:border-primary"
-                                >
-                                  {riskProfiles[key as RiskProfileType].label}
-                                </FormLabel>
-                              </FormItem>
-                            ))}
-                          </RadioGroup>
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-
+                
                 <Button type="submit" disabled={isSaving}>
                   {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                   Save Changes

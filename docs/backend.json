@@ -10,10 +10,6 @@
           "type": "string",
           "description": "Unique identifier for the user profile. Matches the Firebase Auth UID."
         },
-        "riskProfile": {
-          "type": "string",
-          "description": "The user's risk profile (Low, Medium, High)."
-        },
         "monthlyIncome": {
           "type": "number",
           "description": "The user's monthly income."
