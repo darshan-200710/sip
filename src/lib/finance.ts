@@ -74,3 +74,23 @@ export function generateProjection(
 
   return projections;
 }
+
+/**
+ * A simple linear interpolation to determine asset allocation based on return rate.
+ * This is a simplified model.
+ * Assumes 5% return is 100% debt, and 20% return is 100% equity.
+ * Rates outside this range are capped.
+ */
+export function getAssetAllocationFromReturn(returnRate: number): { equity: number; debt: number } {
+  const minReturn = 5;  // Corresponds to 0% equity
+  const maxReturn = 20; // Corresponds to 100% equity
+
+  // Cap the return rate to our defined range for allocation calculation
+  const cappedReturn = Math.max(minReturn, Math.min(maxReturn, returnRate));
+
+  // Linear interpolation for equity percentage
+  const equity = Math.round(((cappedReturn - minReturn) / (maxReturn - minReturn)) * 100);
+  const debt = 100 - equity;
+  
+  return { equity, debt };
+}

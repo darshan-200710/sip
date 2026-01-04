@@ -6,14 +6,14 @@ import { useForm, type SubmitHandler } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowLeft, Calculator, Info, Loader2, IndianRupee, Calendar, Briefcase, Minus, Plus } from "lucide-react";
+import { ArrowLeft, Calculator, Info, Loader2, IndianRupee, Calendar, Briefcase, TrendingUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Slider } from "@/components/ui/slider";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { calculateSip, generateProjection, riskProfiles, type ProjectionPoint, type RiskProfile } from "@/lib/finance";
+import { calculateSip, generateProjection, riskProfiles, type ProjectionPoint, type RiskProfile, getAssetAllocationFromReturn } from "@/lib/finance";
 import SipResultsDisplay from "./sip-results-display";
 import { useDoc, useFirestore, useUser, useMemoFirebase } from "@/firebase";
 import { doc } from "firebase/firestore";
@@ -21,9 +21,7 @@ import { doc } from "firebase/firestore";
 const formSchema = z.object({
   goalAmount: z.coerce.number({invalid_type_error: "Please enter a valid amount."}).positive("Goal amount must be positive.").min(1000, "Goal must be at least ₹1,000."),
   timeHorizon: z.coerce.number({invalid_type_error: "Please enter a valid number of years."}).positive("Time horizon must be at least 1 year.").max(50, "Horizon cannot exceed 50 years."),
-  riskProfile: z.enum(["Low", "Medium", "High"], {
-    required_error: "Please select your risk profile.",
-  }),
+  annualReturnRate: z.coerce.number().min(5).max(30),
 });
 
 type FormValues = z.infer<typeof formSchema>;
@@ -46,7 +44,7 @@ export interface CalculationResult {
   totalGains: number;
   maturityValue: number;
   projections: ProjectionPoint[];
-  riskProfile: RiskProfile;
+  riskProfile: RiskProfile; // Kept for now, maybe for `dynamic-adjustment-tool`
   allocation: { equity: number; debt: number };
 }
 
@@ -66,39 +64,42 @@ export default function SipCalculator() {
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
     defaultValues: {
-      riskProfile: "Medium",
       goalAmount: 10000000,
       timeHorizon: 15,
+      annualReturnRate: 10,
     },
   });
   
   useEffect(() => {
     if(userProfile) {
-        form.setValue('riskProfile', userProfile.riskProfile);
+        // You could still use riskProfile to set a default return rate
+        const defaultReturn = riskProfiles[userProfile.riskProfile]?.returnRate || 10;
+        form.setValue('annualReturnRate', defaultReturn);
     }
   }, [userProfile, form]);
 
   const onSubmit: SubmitHandler<FormValues> = (values) => {
     setIsCalculating(true);
-    const { returnRate, equity, debt } = riskProfiles[values.riskProfile as RiskProfile];
+    const { annualReturnRate } = values;
+    const allocation = getAssetAllocationFromReturn(annualReturnRate);
     const monthlyIncome = userProfile?.monthlyIncome || 0;
     const monthlyExpenses = userProfile?.monthlyExpenses || 0;
 
-    const monthlySip = calculateSip(values.goalAmount, values.timeHorizon, returnRate);
-    const projections = generateProjection(monthlySip, values.timeHorizon, returnRate);
+    const monthlySip = calculateSip(values.goalAmount, values.timeHorizon, annualReturnRate);
+    const projections = generateProjection(monthlySip, values.timeHorizon, annualReturnRate);
     const finalProjection = projections[projections.length - 1];
 
     setTimeout(() => {
       setResults({
         formValues: { ...values, monthlyIncome, monthlyExpenses },
         monthlySip,
-        annualReturnRate: returnRate,
+        annualReturnRate,
         totalInvestment: finalProjection.totalInvestment,
         totalGains: finalProjection.gains,
         maturityValue: finalProjection.projectedValue,
         projections,
-        riskProfile: values.riskProfile as RiskProfile,
-        allocation: { equity, debt },
+        riskProfile: userProfile?.riskProfile || "Medium", // Pass along for other components
+        allocation,
       });
       setIsCalculating(false);
     }, 500); // Simulate calculation time
@@ -203,45 +204,24 @@ export default function SipCalculator() {
                         </div>
                       </div>
                        <div className="space-y-4 rounded-lg border p-6">
-                         <h3 className="font-headline text-xl font-semibold">3. Your Risk Appetite</h3>
-                          <FormField
+                         <h3 className="font-headline text-xl font-semibold">3. Investment Assumptions</h3>
+                           <FormField
                             control={form.control}
-                            name="riskProfile"
+                            name="annualReturnRate"
                             render={({ field }) => (
-                              <FormItem className="space-y-3">
-                                <FormLabel className="flex items-center gap-2">
-                                  How much risk are you willing to take?
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <Info className="h-4 w-4 text-muted-foreground cursor-pointer" />
-                                    </TooltipTrigger>
-                                    <TooltipContent>
-                                      <p>This determines the assumed annual return.</p>
-                                      <p>Low: 8%, Medium: 10%, High: 12%</p>
-                                    </TooltipContent>
-                                  </Tooltip>
-                                </FormLabel>
+                              <FormItem>
+                                <div className="flex justify-between items-baseline">
+                                    <FormLabel>Expected Annual Return</FormLabel>
+                                    <span className="text-lg font-bold text-primary">{field.value}%</span>
+                                </div>
                                 <FormControl>
-                                  <RadioGroup
-                                    onValueChange={field.onChange}
-                                    defaultValue={field.value}
-                                    value={field.value}
-                                    className="grid grid-cols-1 gap-4 sm:grid-cols-3"
-                                  >
-                                    {Object.entries(riskProfiles).map(([key, { label }]) => (
-                                      <FormItem key={key}>
-                                        <FormControl>
-                                          <RadioGroupItem value={key} id={key} className="sr-only peer" />
-                                        </FormControl>
-                                        <FormLabel
-                                          htmlFor={key}
-                                          className="flex flex-col items-center justify-between rounded-md border-2 border-muted bg-popover p-4 hover:bg-accent hover:text-accent-foreground peer-data-[state=checked]:border-primary [&:has([data-state=checked])]:border-primary"
-                                        >
-                                          {label}
-                                        </FormLabel>
-                                      </FormItem>
-                                    ))}
-                                  </RadioGroup>
+                                    <Slider
+                                        min={5}
+                                        max={30}
+                                        step={1}
+                                        value={[field.value]}
+                                        onValueChange={(value) => field.onChange(value[0])}
+                                    />
                                 </FormControl>
                                 <FormMessage />
                               </FormItem>
