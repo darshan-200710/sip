@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useForm, type SubmitHandler } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -14,24 +14,31 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { calculateSip, generateProjection, riskProfiles, type ProjectionPoint, type RiskProfile } from "@/lib/finance";
 import SipResultsDisplay from "./sip-results-display";
+import { useDoc, useFirestore, useUser, useMemoFirebase } from "@/firebase";
+import { doc } from "firebase/firestore";
 
 const formSchema = z.object({
   goalAmount: z.coerce.number({invalid_type_error: "Please enter a valid amount."}).positive("Goal amount must be positive.").min(1000, "Goal must be at least ₹1,000."),
   timeHorizon: z.coerce.number({invalid_type_error: "Please enter a valid number of years."}).positive("Time horizon must be at least 1 year.").max(50, "Horizon cannot exceed 50 years."),
-  monthlyIncome: z.coerce.number({invalid_type_error: "Please enter a valid amount."}).min(0, "Income cannot be negative."),
-  monthlyExpenses: z.coerce.number({invalid_type_error: "Please enter a valid amount."}).min(0, "Expenses cannot be negative."),
   riskProfile: z.enum(["Low", "Medium", "High"], {
     required_error: "Please select your risk profile.",
   }),
-}).refine(data => data.monthlyIncome >= data.monthlyExpenses, {
-  message: "Income must be greater than or equal to expenses.",
-  path: ["monthlyExpenses"],
 });
 
 type FormValues = z.infer<typeof formSchema>;
 
+const profileSchema = z.object({
+  email: z.string().email(),
+  monthlyIncome: z.coerce.number().min(0, "Income cannot be negative."),
+  monthlyExpenses: z.coerce.number().min(0, "Expenses cannot be negative."),
+  riskProfile: z.enum(["Low", "Medium", "High"]),
+});
+
+type ProfileFormValues = z.infer<typeof profileSchema>;
+
+
 export interface CalculationResult {
-  formValues: FormValues;
+  formValues: FormValues & {monthlyIncome: number, monthlyExpenses: number};
   monthlySip: number;
   annualReturnRate: number;
   totalInvestment: number;
@@ -45,6 +52,15 @@ export interface CalculationResult {
 export default function SipCalculator() {
   const [results, setResults] = useState<CalculationResult | null>(null);
   const [isCalculating, setIsCalculating] = useState(false);
+  const { user } = useUser();
+  const firestore = useFirestore();
+
+  const userDocRef = useMemoFirebase(() => {
+    if (!firestore || !user) return null;
+    return doc(firestore, 'users', user.uid);
+  }, [firestore, user]);
+
+  const { data: userProfile, isLoading: isProfileLoading } = useDoc<ProfileFormValues>(userDocRef);
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
@@ -52,14 +68,20 @@ export default function SipCalculator() {
       riskProfile: "Medium",
       goalAmount: 10000000,
       timeHorizon: 15,
-      monthlyIncome: 100000,
-      monthlyExpenses: 60000,
     },
   });
+  
+  useEffect(() => {
+    if(userProfile) {
+        form.setValue('riskProfile', userProfile.riskProfile);
+    }
+  }, [userProfile, form]);
 
   const onSubmit: SubmitHandler<FormValues> = (values) => {
     setIsCalculating(true);
     const { returnRate, equity, debt } = riskProfiles[values.riskProfile as RiskProfile];
+    const monthlyIncome = userProfile?.monthlyIncome || 0;
+    const monthlyExpenses = userProfile?.monthlyExpenses || 0;
 
     const monthlySip = calculateSip(values.goalAmount, values.timeHorizon, returnRate);
     const projections = generateProjection(monthlySip, values.timeHorizon, returnRate);
@@ -67,7 +89,7 @@ export default function SipCalculator() {
 
     setTimeout(() => {
       setResults({
-        formValues: values,
+        formValues: { ...values, monthlyIncome, monthlyExpenses },
         monthlySip,
         annualReturnRate: returnRate,
         totalInvestment: finalProjection.totalInvestment,
@@ -90,6 +112,10 @@ export default function SipCalculator() {
     visible: { opacity: 1, y: 0, transition: { duration: 0.5 } },
     exit: { opacity: 0, y: -20, transition: { duration: 0.3 } },
   };
+
+  if(isProfileLoading){
+    return <Loader2 className="h-8 w-8 animate-spin" />
+  }
 
   return (
     <TooltipProvider>
@@ -120,7 +146,7 @@ export default function SipCalculator() {
                 <CardHeader>
                   <CardTitle className="font-headline text-3xl">Plan Your Future</CardTitle>
                   <CardDescription>
-                    Define your financial goal and we'll calculate the required monthly investment (SIP).
+                    Define your financial goal and we'll calculate the required monthly investment (SIP). Your financial profile from your profile page will be used.
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -163,42 +189,16 @@ export default function SipCalculator() {
                               )}
                             />
                         </div>
-
-                        {/* Financials & Risk */}
                         <div className="space-y-4 rounded-lg border p-6">
                            <h3 className="font-headline text-xl font-semibold">2. Your Financial Profile</h3>
-                           <FormField
-                              control={form.control}
-                              name="monthlyIncome"
-                              render={({ field }) => (
-                                <FormItem>
-                                  <FormLabel>Current Monthly Income (₹)</FormLabel>
-                                  <FormControl>
-                                    <div className="relative">
-                                      <Plus className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                                      <Input type="number" placeholder="e.g., 100,000" {...field} className="pl-8" />
-                                    </div>
-                                  </FormControl>
-                                  <FormMessage />
-                                </FormItem>
-                              )}
-                            />
-                            <FormField
-                              control={form.control}
-                              name="monthlyExpenses"
-                              render={({ field }) => (
-                                <FormItem>
-                                  <FormLabel>Current Monthly Expenses (₹)</FormLabel>
-                                  <FormControl>
-                                    <div className="relative">
-                                      <Minus className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                                      <Input type="number" placeholder="e.g., 60,000" {...field} className="pl-8" />
-                                    </div>
-                                  </FormControl>
-                                  <FormMessage />
-                                </FormItem>
-                              )}
-                            />
+                            <div className="space-y-2">
+                                <p className="text-sm font-medium">Monthly Income: <span className="font-bold">₹{userProfile?.monthlyIncome.toLocaleString('en-IN') || 0}</span></p>
+                                <p className="text-sm font-medium">Monthly Expenses: <span className="font-bold">₹{userProfile?.monthlyExpenses.toLocaleString('en-IN') || 0}</span></p>
+                                <p className="text-sm font-medium">Disposable Income: <span className="font-bold text-green-600">₹{((userProfile?.monthlyIncome || 0) - (userProfile?.monthlyExpenses || 0)).toLocaleString('en-IN')}</span></p>
+                                <Button asChild variant="link" className="p-0 h-auto">
+                                  <Link href="/profile">Edit in profile</Link>
+                                </Button>
+                            </div>
                         </div>
                       </div>
                        <div className="space-y-4 rounded-lg border p-6">
@@ -224,6 +224,7 @@ export default function SipCalculator() {
                                   <RadioGroup
                                     onValueChange={field.onChange}
                                     defaultValue={field.value}
+                                    value={field.value}
                                     className="grid grid-cols-1 gap-4 sm:grid-cols-3"
                                   >
                                     {Object.entries(riskProfiles).map(([key, { label }]) => (

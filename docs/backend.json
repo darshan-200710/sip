@@ -8,7 +8,7 @@
       "properties": {
         "id": {
           "type": "string",
-          "description": "Unique identifier for the user profile."
+          "description": "Unique identifier for the user profile. Matches the Firebase Auth UID."
         },
         "riskProfile": {
           "type": "string",
@@ -30,9 +30,6 @@
       },
       "required": [
         "id",
-        "riskProfile",
-        "monthlyIncome",
-        "monthlyExpenses",
         "email"
       ]
     },
@@ -114,69 +111,32 @@
   },
   "auth": {
     "providers": [
-      "password",
-      "anonymous"
+      "password"
     ]
   },
   "firestore": {
-    "structure": [
+    "collections": [
       {
-        "path": "/users/{userId}/profile",
-        "definition": {
-          "entityName": "UserProfile",
-          "schema": {
-            "$ref": "#/backend/entities/UserProfile"
-          },
-          "description": "Stores user profile data. Path-based ownership ensures only the authenticated user can access their profile. Includes denormalized 'userId' for authorization independence.",
-          "params": [
-            {
-              "name": "userId",
-              "description": "The unique identifier for the user. Matches the Firebase Auth UID."
-            }
-          ]
-        }
+        "path": "/users/{userId}",
+        "schema": {
+          "$ref": "#/entities/UserProfile"
+        },
+        "description": "Stores user profile data. The document ID is the user's UID."
       },
       {
         "path": "/users/{userId}/financialGoals/{financialGoalId}",
-        "definition": {
-          "entityName": "FinancialGoal",
-          "schema": {
-            "$ref": "#/backend/entities/FinancialGoal"
-          },
-          "description": "Stores financial goals for a specific user. Path-based ownership ensures only the authenticated user can access their financial goals. Includes denormalized 'userId' for authorization independence.",
-          "params": [
-            {
-              "name": "userId",
-              "description": "The unique identifier for the user. Matches the Firebase Auth UID."
-            },
-            {
-              "name": "financialGoalId",
-              "description": "The unique identifier for the financial goal."
-            }
-          ]
-        }
+        "schema": {
+          "$ref": "#/entities/FinancialGoal"
+        },
+        "description": "Stores financial goals for a specific user."
       },
       {
-        "path": "/users/{userId}/financialGoals/{financialGoalId}/sipCalculation",
-        "definition": {
-          "entityName": "SIPCalculation",
-          "schema": {
-            "$ref": "#/backend/entities/SIPCalculation"
-          },
-          "description": "Stores SIP calculation details for a specific financial goal. Path-based ownership ensures only the authenticated user can access the SIP calculation. Includes denormalized 'userId' for authorization independence.",
-          "params": [
-            {
-              "name": "userId",
-              "description": "The unique identifier for the user. Matches the Firebase Auth UID."
-            },
-            {
-              "name": "financialGoalId",
-              "description": "The unique identifier for the parent financial goal."
-            }
-          ]
-        }
+        "path": "/users/{userId}/financialGoals/{financialGoalId}/sipCalculations/{sipCalculationId}",
+        "schema": {
+          "$ref": "#/entities/SIPCalculation"
+        },
+        "description": "Stores SIP calculation details for a specific financial goal."
       }
-    ],
-    "reasoning": "The Firestore structure is designed to be secure, scalable, and easily debuggable, following the core design principles and strategy mandates. It ensures authorization independence by avoiding hierarchical authorization dependencies, promotes clarity of intent, uses DBAC (Database-Based Access Control), supports secure list operations, and maintains data integrity through invariants.\n\n1.  **User Profiles:** User profiles are stored in a path-based ownership structure under `/users/{userId}/profile`. This ensures that only the authenticated user can access and modify their own profile data. The `userId` parameter in the path directly corresponds to the `request.auth.uid`, making the security rules simple and efficient.\n2.  **Financial Goals:** Financial goals are stored as subcollections under each user's profile at `/users/{userId}/financialGoals/{financialGoalId}`. This maintains the 1:N relationship between users and their financial goals and enforces path-based ownership. Since financial goals are owned by a specific user, the security rules can easily verify that the `userId` matches the `request.auth.uid`.\n3.  **SIP Calculations:** SIP calculations are stored as subcollections under each financial goal at `/users/{userId}/financialGoals/{financialGoalId}/sipCalculation`. This maintains the 1:1 relationship between financial goals and their corresponding SIP calculations and continues the path-based ownership from the parent `financialGoal` document. As with financial goals, the security rules can efficiently ensure that the `userId` matches the `request.auth.uid`.\n\n**Authorization Independence:**\n\n*   The design achieves Authorization Independence by using path-based ownership for user profiles, financial goals, and SIP calculations. This eliminates the need for `get()` calls in security rules to check parent document attributes, enabling atomic operations (transactions/batches). Each document's access control is determined solely by the `request.auth.uid` and the document's path, without relying on data from other documents.\n\n**QAPs (Rules are not Filters):**\n\n*   The structure supports secure `list` operations by segregating data based on ownership. Security rules can allow listing documents in the `/users/{userId}/financialGoals` collection only if the `userId` matches the `request.auth.uid`, ensuring that users can only list their own financial goals. The path-based ownership prevents unauthorized access to other users' financial goals."
+    ]
   }
 }
