@@ -1,13 +1,3 @@
-import type { z } from "zod";
-
-export const riskProfiles = {
-  Low: { equity: 30, debt: 70, returnRate: 8, label: "Low (30% Equity, 70% Debt)" },
-  Medium: { equity: 60, debt: 40, returnRate: 10, label: "Medium (60% Equity, 40% Debt)" },
-  High: { equity: 80, debt: 20, returnRate: 12, label: "High (80% Equity, 20% Debt)" },
-};
-
-export type RiskProfile = keyof typeof riskProfiles;
-
 export function calculateSip(
   goalAmount: number,
   timeHorizonYears: number,
@@ -76,21 +66,18 @@ export function generateProjection(
 }
 
 /**
- * A simple linear interpolation to determine asset allocation based on return rate.
- * This is a simplified model.
- * Assumes 5% return is 100% debt, and 20% return is 100% equity.
- * Rates outside this range are capped.
+ * Calculates the weighted average return based on equity and debt allocation.
+ * @param equityAllocation Percentage of allocation in equity (0-100).
+ * @param equityReturn Expected annual return from equity (default 15%).
+ * @param debtReturn Expected annual return from debt (default 7%).
+ * @returns The calculated expected annual return rate.
  */
-export function getAssetAllocationFromReturn(returnRate: number): { equity: number; debt: number } {
-  const minReturn = 5;  // Corresponds to 0% equity
-  const maxReturn = 20; // Corresponds to 100% equity
-
-  // Cap the return rate to our defined range for allocation calculation
-  const cappedReturn = Math.max(minReturn, Math.min(maxReturn, returnRate));
-
-  // Linear interpolation for equity percentage
-  const equity = Math.round(((cappedReturn - minReturn) / (maxReturn - minReturn)) * 100);
-  const debt = 100 - equity;
-  
-  return { equity, debt };
+export function calculateReturnFromAllocation(
+    equityAllocation: number,
+    equityReturn: number = 15,
+    debtReturn: number = 7
+): number {
+    const debtAllocation = 100 - equityAllocation;
+    const weightedReturn = (equityAllocation / 100) * equityReturn + (debtAllocation / 100) * debtReturn;
+    return weightedReturn;
 }

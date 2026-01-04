@@ -4,7 +4,7 @@ import { useState, useTransition } from 'react';
 import { useForm, type SubmitHandler } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Wand2, Loader2, IndianRupee, Bot, Info } from 'lucide-react';
+import { Wand2, Loader2, IndianRupee, Bot } from 'lucide-react';
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from '@/components/ui/button';
@@ -34,13 +34,19 @@ export default function DynamicAdjustmentTool({ results }: DynamicAdjustmentTool
     defaultValues: { incomeChange: 10 },
   });
 
+  const getRiskProfileFromAllocation = (equityAllocation: number): 'Low' | 'Medium' | 'High' => {
+      if (equityAllocation <= 40) return 'Low';
+      if (equityAllocation <= 70) return 'Medium';
+      return 'High';
+  }
+
   const onSubmit: SubmitHandler<AdjustmentFormValues> = (values) => {
     startTransition(async () => {
       setAdjustmentResult(null);
       const res = await getDynamicSipAdjustment({
         currentSip: results.monthlySip,
         incomeChangePercentage: values.incomeChange,
-        riskProfile: results.riskProfile,
+        riskProfile: getRiskProfileFromAllocation(results.allocation.equity),
         goalAmount: results.formValues.goalAmount,
         timeHorizonYears: results.formValues.timeHorizon,
         expenseBufferPercentage: 0.1, // Default 10% buffer

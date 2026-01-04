@@ -6,14 +6,15 @@ import { useForm, type SubmitHandler } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowLeft, Calculator, Info, Loader2, IndianRupee, Calendar, Briefcase, TrendingUp } from "lucide-react";
+import { ArrowLeft, Calculator, Info, Loader2, IndianRupee, Calendar } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { calculateSip, generateProjection, riskProfiles, type ProjectionPoint, type RiskProfile, getAssetAllocationFromReturn } from "@/lib/finance";
+import { calculateSip, generateProjection, calculateReturnFromAllocation } from "@/lib/finance";
+import type { ProjectionPoint, RiskProfile } from "@/lib/finance";
 import SipResultsDisplay from "./sip-results-display";
 import { useDoc, useFirestore, useUser, useMemoFirebase } from "@/firebase";
 import { doc } from "firebase/firestore";
@@ -21,7 +22,7 @@ import { doc } from "firebase/firestore";
 const formSchema = z.object({
   goalAmount: z.coerce.number({invalid_type_error: "Please enter a valid amount."}).positive("Goal amount must be positive.").min(1000, "Goal must be at least ₹1,000."),
   timeHorizon: z.coerce.number({invalid_type_error: "Please enter a valid number of years."}).positive("Time horizon must be at least 1 year.").max(50, "Horizon cannot exceed 50 years."),
-  annualReturnRate: z.coerce.number().min(5).max(30),
+  equityAllocation: z.coerce.number().min(0).max(100),
 });
 
 type FormValues = z.infer<typeof formSchema>;
@@ -30,7 +31,6 @@ const profileSchema = z.object({
   email: z.string().email(),
   monthlyIncome: z.coerce.number().min(0, "Income cannot be negative."),
   monthlyExpenses: z.coerce.number().min(0, "Expenses cannot be negative."),
-  riskProfile: z.enum(["Low", "Medium", "High"]),
 });
 
 type ProfileFormValues = z.infer<typeof profileSchema>;
@@ -44,7 +44,6 @@ export interface CalculationResult {
   totalGains: number;
   maturityValue: number;
   projections: ProjectionPoint[];
-  riskProfile: RiskProfile; // Kept for now, maybe for `dynamic-adjustment-tool`
   allocation: { equity: number; debt: number };
 }
 
@@ -66,22 +65,18 @@ export default function SipCalculator() {
     defaultValues: {
       goalAmount: 10000000,
       timeHorizon: 15,
-      annualReturnRate: 10,
+      equityAllocation: 60,
     },
   });
   
-  useEffect(() => {
-    if(userProfile) {
-        // You could still use riskProfile to set a default return rate
-        const defaultReturn = riskProfiles[userProfile.riskProfile]?.returnRate || 10;
-        form.setValue('annualReturnRate', defaultReturn);
-    }
-  }, [userProfile, form]);
+  const equityAllocation = form.watch('equityAllocation');
+  const calculatedReturn = calculateReturnFromAllocation(equityAllocation);
 
   const onSubmit: SubmitHandler<FormValues> = (values) => {
     setIsCalculating(true);
-    const { annualReturnRate } = values;
-    const allocation = getAssetAllocationFromReturn(annualReturnRate);
+    const { equityAllocation } = values;
+    const annualReturnRate = calculateReturnFromAllocation(equityAllocation);
+    const allocation = { equity: equityAllocation, debt: 100 - equityAllocation };
     const monthlyIncome = userProfile?.monthlyIncome || 0;
     const monthlyExpenses = userProfile?.monthlyExpenses || 0;
 
@@ -98,7 +93,6 @@ export default function SipCalculator() {
         totalGains: finalProjection.gains,
         maturityValue: finalProjection.projectedValue,
         projections,
-        riskProfile: userProfile?.riskProfile || "Medium", // Pass along for other components
         allocation,
       });
       setIsCalculating(false);
@@ -148,7 +142,7 @@ export default function SipCalculator() {
                 <CardHeader>
                   <CardTitle className="font-headline text-3xl">Plan Your Future</CardTitle>
                   <CardDescription>
-                    Define your financial goal and we'll calculate the required monthly investment (SIP). Your financial profile from your profile page will be used.
+                    Define your financial goal and we'll calculate the required monthly investment (SIP).
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -204,29 +198,40 @@ export default function SipCalculator() {
                         </div>
                       </div>
                        <div className="space-y-4 rounded-lg border p-6">
-                         <h3 className="font-headline text-xl font-semibold">3. Investment Assumptions</h3>
+                         <h3 className="font-headline text-xl font-semibold">3. Investment Strategy</h3>
                            <FormField
                             control={form.control}
-                            name="annualReturnRate"
+                            name="equityAllocation"
                             render={({ field }) => (
                               <FormItem>
                                 <div className="flex justify-between items-baseline">
-                                    <FormLabel>Expected Annual Return</FormLabel>
-                                    <span className="text-lg font-bold text-primary">{field.value}%</span>
+                                    <FormLabel>Asset Allocation</FormLabel>
                                 </div>
-                                <FormControl>
-                                    <Slider
-                                        min={5}
-                                        max={30}
-                                        step={1}
-                                        value={[field.value]}
-                                        onValueChange={(value) => field.onChange(value[0])}
-                                    />
-                                </FormControl>
+                                <div className="flex gap-4 items-center">
+                                  <span className="text-sm font-medium text-muted-foreground">Debt</span>
+                                   <FormControl>
+                                      <Slider
+                                          min={0}
+                                          max={100}
+                                          step={5}
+                                          value={[field.value]}
+                                          onValueChange={(value) => field.onChange(value[0])}
+                                      />
+                                  </FormControl>
+                                  <span className="text-sm font-medium text-muted-foreground">Equity</span>
+                                </div>
+                                <div className="flex justify-between items-center text-sm font-medium mt-2">
+                                   <span>Debt: {100 - field.value}%</span>
+                                   <span>Equity: {field.value}%</span>
+                                </div>
                                 <FormMessage />
                               </FormItem>
                             )}
                           />
+                           <div className="!mt-6 rounded-lg bg-muted p-3 text-center">
+                                <p className="text-sm text-muted-foreground">Estimated Annual Return</p>
+                                <p className="text-2xl font-bold text-primary">{calculatedReturn.toFixed(2)}%</p>
+                           </div>
                         </div>
                       <Button type="submit" className="w-full text-lg" size="lg" disabled={isCalculating}>
                         {isCalculating ? (
