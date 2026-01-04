@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useForm, type SubmitHandler } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { calculateSip, generateProjection, calculateReturnFromAllocation } from "@/lib/finance";
-import type { ProjectionPoint, RiskProfile } from "@/lib/finance";
+import type { ProjectionPoint } from "@/lib/finance";
 import SipResultsDisplay from "./sip-results-display";
 import { useDoc, useFirestore, useUser, useMemoFirebase } from "@/firebase";
 import { doc } from "firebase/firestore";
@@ -23,6 +23,8 @@ const formSchema = z.object({
   goalAmount: z.coerce.number({invalid_type_error: "Please enter a valid amount."}).positive("Goal amount must be positive.").min(1000, "Goal must be at least ₹1,000."),
   timeHorizon: z.coerce.number({invalid_type_error: "Please enter a valid number of years."}).positive("Time horizon must be at least 1 year.").max(50, "Horizon cannot exceed 50 years."),
   equityAllocation: z.coerce.number().min(0).max(100),
+  expectedEquityReturn: z.coerce.number().min(0, "Return must be positive").max(50, "Return seems too high"),
+  expectedDebtReturn: z.coerce.number().min(0, "Return must be positive").max(20, "Return seems too high"),
 });
 
 type FormValues = z.infer<typeof formSchema>;
@@ -66,16 +68,20 @@ export default function SipCalculator() {
       goalAmount: 10000000,
       timeHorizon: 15,
       equityAllocation: 60,
+      expectedEquityReturn: 15,
+      expectedDebtReturn: 7,
     },
   });
   
   const equityAllocation = form.watch('equityAllocation');
-  const calculatedReturn = calculateReturnFromAllocation(equityAllocation);
+  const expectedEquityReturn = form.watch('expectedEquityReturn');
+  const expectedDebtReturn = form.watch('expectedDebtReturn');
+  const calculatedReturn = calculateReturnFromAllocation(equityAllocation, expectedEquityReturn, expectedDebtReturn);
 
   const onSubmit: SubmitHandler<FormValues> = (values) => {
     setIsCalculating(true);
-    const { equityAllocation } = values;
-    const annualReturnRate = calculateReturnFromAllocation(equityAllocation);
+    const { equityAllocation, expectedEquityReturn, expectedDebtReturn } = values;
+    const annualReturnRate = calculateReturnFromAllocation(equityAllocation, expectedEquityReturn, expectedDebtReturn);
     const allocation = { equity: equityAllocation, debt: 100 - equityAllocation };
     const monthlyIncome = userProfile?.monthlyIncome || 0;
     const monthlyExpenses = userProfile?.monthlyExpenses || 0;
@@ -199,35 +205,65 @@ export default function SipCalculator() {
                       </div>
                        <div className="space-y-4 rounded-lg border p-6">
                          <h3 className="font-headline text-xl font-semibold">3. Investment Strategy</h3>
-                           <FormField
-                            control={form.control}
-                            name="equityAllocation"
-                            render={({ field }) => (
-                              <FormItem>
-                                <div className="flex justify-between items-baseline">
-                                    <FormLabel>Asset Allocation</FormLabel>
-                                </div>
-                                <div className="flex gap-4 items-center">
-                                  <span className="text-sm font-medium text-muted-foreground">Debt</span>
-                                   <FormControl>
-                                      <Slider
-                                          min={0}
-                                          max={100}
-                                          step={5}
-                                          value={[field.value]}
-                                          onValueChange={(value) => field.onChange(value[0])}
-                                      />
-                                  </FormControl>
-                                  <span className="text-sm font-medium text-muted-foreground">Equity</span>
-                                </div>
-                                <div className="flex justify-between items-center text-sm font-medium mt-2">
-                                   <span>Debt: {100 - field.value}%</span>
-                                   <span>Equity: {field.value}%</span>
-                                </div>
-                                <FormMessage />
-                              </FormItem>
-                            )}
-                          />
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                             <FormField
+                              control={form.control}
+                              name="equityAllocation"
+                              render={({ field }) => (
+                                <FormItem>
+                                  <div className="flex justify-between items-baseline">
+                                      <FormLabel>Asset Allocation</FormLabel>
+                                  </div>
+                                  <div className="flex gap-4 items-center">
+                                    <span className="text-sm font-medium text-muted-foreground">Debt</span>
+                                     <FormControl>
+                                        <Slider
+                                            min={0}
+                                            max={100}
+                                            step={5}
+                                            value={[field.value]}
+                                            onValueChange={(value) => field.onChange(value[0])}
+                                        />
+                                    </FormControl>
+                                    <span className="text-sm font-medium text-muted-foreground">Equity</span>
+                                  </div>
+                                  <div className="flex justify-between items-center text-sm font-medium mt-2">
+                                     <span>Debt: {100 - field.value}%</span>
+                                     <span>Equity: {field.value}%</span>
+                                  </div>
+                                  <FormMessage />
+                                </FormItem>
+                              )}
+                            />
+                            <div className="space-y-4">
+                               <FormField
+                                control={form.control}
+                                name="expectedEquityReturn"
+                                render={({ field }) => (
+                                  <FormItem>
+                                    <FormLabel>Expected Equity Return (%)</FormLabel>
+                                    <FormControl>
+                                        <Input type="number" {...field} />
+                                    </FormControl>
+                                    <FormMessage />
+                                  </FormItem>
+                                )}
+                              />
+                               <FormField
+                                control={form.control}
+                                name="expectedDebtReturn"
+                                render={({ field }) => (
+                                  <FormItem>
+                                    <FormLabel>Expected Debt Return (%)</FormLabel>
+                                    <FormControl>
+                                        <Input type="number" {...field} />
+                                    </FormControl>
+                                    <FormMessage />
+                                  </FormItem>
+                                )}
+                              />
+                            </div>
+                          </div>
                            <div className="!mt-6 rounded-lg bg-muted p-3 text-center">
                                 <p className="text-sm text-muted-foreground">Estimated Annual Return</p>
                                 <p className="text-2xl font-bold text-primary">{calculatedReturn.toFixed(2)}%</p>
