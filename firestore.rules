@@ -1,0 +1,172 @@
+/**
+ * Core Philosophy:
+ * This ruleset enforces a strict user-ownership model where all data is private
+ * to the authenticated user. A user can only access, create, or modify data
+ * that exists within their own dedicated data tree.
+ *
+ * Data Structure:
+ * All application data is organized under a top-level `/users` collection. Each
+ * user's data, including their profile, financial goals, and calculations, is
+ * nested under a document with their unique user ID (`/users/{userId}/...`).
+ * This structure provides strong data isolation and allows for simple,
+ * performant security rules based on the document path.
+ *
+ * Key Security Decisions:
+ * - User Isolation: All rules are scoped to a specific `userId`. A user has no
+ *   visibility or access to another user's data.
+ * - No Public Data: There are no publicly readable collections. All access
+ *   requires authentication.
+ * - User Enumeration Disabled: Listing documents in the top-level `/users`
+ *   collection is explicitly forbidden to prevent enumeration of all users in
+ *   the application.
+ * - Path vs. Data Consistency: For user-owned subcollections, rules enforce that
+ *   the ownership fields within a document's data (e.g., `userProfileId`)
+ *   must match the `userId` from the document's path. This maintains relational
+ *   integrity and prevents documents from being created in the wrong user's data tree.
+ * - Path Ambiguity Resolution: The provided data model specified paths like
+ *   `/users/{userId}/profile`. To ensure a standard and scalable structure,
+ *   this rule implements the User Profile as the document `/users/{userId}` itself.
+ *   Similarly, `SIPCalculation` is implemented as a standard subcollection
+ *   (`/sipCalculations/{sipCalculationId}`) for flexibility.
+ *
+ * Denormalization for Authorization:
+ * The security model relies on path-based authorization. The user's UID is part
+ * of the document path for all user-specific data. This avoids the need for
+ * slow and costly `get()` calls to parent documents to verify ownership,
+ * resulting in simpler and more performant rules. For example, a rule for
+ * `/users/{userId}/financialGoals/{goalId}` can check ownership directly using
+ * the `{userId}` from the path without needing to read the parent user profile.
+ *
+ * Structural Segregation:
+ * This model exclusively uses private, user-scoped data. There is no mix of
+ * public and private data within the same collection, which simplifies query
+ * security and eliminates the risk of accidentally exposing private data through
+ * broad `list` rules.
+ */
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ------------------------------------------------------------------------
+    // Helper Functions
+    // ------------------------------------------------------------------------
+
+    /**
+     * Returns true if the user is authenticated.
+     */
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    /**
+     * Returns true if the authenticated user's UID matches the provided userId.
+     * This is the primary function for checking document ownership.
+     */
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    /**
+     * Returns true if the document exists AND the user is the owner.
+     * Used for all update and delete operations to prevent modifying non-existent data.
+     */
+    function isExistingOwner(userId) {
+      return isOwner(userId) && resource != null;
+    }
+
+    /**
+     * Validates required ownership data for a new UserProfile on create.
+     * Ensures the document's internal `id` matches its path ID.
+     */
+    function hasValidUserProfileData(userId) {
+      return request.resource.data.id == userId;
+    }
+
+    /**
+     * Ensures the ownership link (`id`) on a UserProfile is immutable.
+     */
+    function isUserProfileIdImmutable() {
+      return request.resource.data.id == resource.data.id;
+    }
+
+    /**
+     * Validates required ownership data for a new FinancialGoal on create.
+     * Ensures the goal's internal `userProfileId` matches the owner's path ID.
+     */
+    function hasValidFinancialGoalData(userId) {
+      return request.resource.data.userProfileId == userId;
+    }
+
+    /**
+     * Ensures the parent ownership link (`userProfileId`) on a FinancialGoal is immutable.
+     */
+    function isFinancialGoalOwnerImmutable() {
+      return request.resource.data.userProfileId == resource.data.userProfileId;
+    }
+
+    /**
+     * Validates required ownership data for a new SIPCalculation on create.
+     * Ensures the calculation's internal `financialGoalId` matches its parent's path ID.
+     */
+    function hasValidSipCalculationData(financialGoalId) {
+      return request.resource.data.financialGoalId == financialGoalId;
+    }
+
+    /**
+     * Ensures the parent goal link (`financialGoalId`) on a SIPCalculation is immutable.
+     */
+    function isSipCalculationParentImmutable() {
+      return request.resource.data.financialGoalId == resource.data.financialGoalId;
+    }
+
+
+    // ------------------------------------------------------------------------
+    // Collection Rules
+    // ------------------------------------------------------------------------
+
+    /**
+     * @description Manages user profile documents.
+     * @path /users/{userId}
+     * @allow (create) An authenticated user creating their own profile document.
+     * @deny (get) A user trying to read another user's profile.
+     * @principle Restricts access to a user's own data tree and prevents user enumeration.
+     */
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && hasValidUserProfileData(userId);
+      allow update: if isExistingOwner(userId) && isUserProfileIdImmutable();
+      allow delete: if isExistingOwner(userId);
+
+      /**
+       * @description Manages a user's collection of financial goals.
+       * @path /users/{userId}/financialGoals/{financialGoalId}
+       * @allow (create) An authenticated user creating a financial goal for themselves.
+       * @deny (list) A user trying to list another user's financial goals.
+       * @principle Enforces document ownership for all operations within a user's private subcollection.
+       */
+      match /financialGoals/{financialGoalId} {
+        allow get: if isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && hasValidFinancialGoalData(userId);
+        allow update: if isExistingOwner(userId) && isFinancialGoalOwnerImmutable();
+        allow delete: if isExistingOwner(userId);
+
+        /**
+         * @description Manages the SIP calculation for a specific financial goal.
+         * @path /users/{userId}/financialGoals/{financialGoalId}/sipCalculations/{sipCalculationId}
+         * @allow (update) The owner of the parent financial goal updating its SIP calculation.
+         * @deny (create) A user trying to create a SIP calculation for another user's financial goal.
+         * @principle Inherits ownership from the parent document path, ensuring data consistency.
+         */
+        match /sipCalculations/{sipCalculationId} {
+          allow get: if isOwner(userId);
+          allow list: if isOwner(userId);
+          allow create: if isOwner(userId) && hasValidSipCalculationData(financialGoalId);
+          allow update: if isExistingOwner(userId) && isSipCalculationParentImmutable();
+          allow delete: if isExistingOwner(userId);
+        }
+      }
+    }
+  }
+}
